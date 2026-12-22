@@ -1,0 +1,102 @@
+services:
+  db:
+    image: mysql:8.4
+    pull_policy: never
+    network_mode: none
+    entrypoint: ["bash", "/opt/dev-db.sh", "start"]
+    command:
+      - mysqld
+      - --socket=/run/mysqld/mysqld.sock
+      - --skip-networking
+      - --mysqlx=OFF
+      - --skip-log-bin
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD_FILE: /run/dev-private/root
+      MYSQL_INITDB_SKIP_TZINFO: "1"
+      MYSQL_HISTFILE: /dev/null
+    volumes:
+      - db-data:/var/lib/mysql
+      - db-socket:/run/mysqld
+      - db-private:/run/dev-private
+      - dev-auth:/run/dev-auth
+      - type: bind
+        source: ./dev/db.sh
+        target: /opt/dev-db.sh
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./dev/init-users.sh
+        target: /docker-entrypoint-initdb.d/10-users.sh
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD", "bash", "/opt/dev-db.sh", "health"]
+      start_period: 60s
+      start_interval: 2s
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  runner:
+    image: node:24.22.1-bookworm-slim
+    pull_policy: never
+    network_mode: none
+    user: node
+    working_dir: /work
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["node"]
+    command: ["src/cli.mjs", "up"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_SCHEMA: ${APP_SCHEMA:-catalog_dev}
+      HISTORY_SCHEMA: ${HISTORY_SCHEMA:-catalog_history_dev}
+      PORTAL_ID: ${PORTAL_ID:-demo-portal}
+      CATALOG_VERSION: "${CATALOG_VERSION:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+      MYSQL_SOCKET: /run/mysqld/mysqld.sock
+    volumes:
+      - db-socket:/run/mysqld:ro
+      - dev-auth:/run/dev-auth:ro
+      - type: bind
+        source: ./src
+        target: /work/src
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./tests
+        target: /work/tests
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./migrations
+        target: /work/migrations
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./node_modules
+        target: /work/node_modules
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./seeds
+        target: /work/seeds
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./package.json
+        target: /work/package.json
+        read_only: true
+        bind: { create_host_path: false }
+
+volumes:
+  db-data:
+  db-socket:
+  db-private:
+  dev-auth:

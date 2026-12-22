@@ -1,0 +1,5 @@
+{
+  "tables": {
+    "portal_catalog": "CREATE TABLE `portal_catalog` (\n  `portal_id` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  `catalog_version` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  PRIMARY KEY (`portal_id`),\n  CONSTRAINT `valid_digest` CHECK (regexp_like(`catalog_version`,_utf8mb4'^[0-9a-f]{64}$'))\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
+  }
+}
