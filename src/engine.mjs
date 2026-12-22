@@ -36,9 +36,10 @@ async function checkTarget(db, config) {
 }
 
 async function objects(db, name) {
-  const [list] = await db.execute(`SELECT TABLE_NAME AS name, TABLE_TYPE AS kind
+  const [list] = await db.execute(`SELECT TABLE_NAME AS name, TABLE_TYPE AS kind, ENGINE AS engine
     FROM information_schema.TABLES WHERE TABLE_SCHEMA=?`, [name]);
   requireState(list.every(row => row.kind === 'BASE TABLE'), 'UNSUPPORTED_OBJECT');
+  requireState(list.every(row => row.engine === 'InnoDB'), 'UNSUPPORTED_ENGINE');
   return list.map(row => row.name).sort();
 }
 
@@ -95,6 +96,9 @@ export async function migrate(db, config, migrations, command, target) {
       file.name.length <= 160 && tables && typeof tables === 'object' && !Array.isArray(tables) &&
       Object.entries(tables).every(([n, ddl]) => /^[a-z][a-z0-9_]*$/.test(n) &&
         typeof ddl === 'string' && ddl.startsWith('CREATE TABLE ')), 'INVALID_MANIFEST');
+    // Match the table options in SHOW CREATE TABLE, not a column comment.
+    requireState(Object.values(tables).every(ddl => /\n\) ENGINE=InnoDB(?: |$)/.test(ddl)),
+      'UNSUPPORTED_ENGINE');
     statements(file.up);
     statements(file.down);
   }

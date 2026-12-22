@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempDisposableSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { developmentProject } from '../tools/local.mjs';
+import metadata from '../package.json' with { type: 'json' };
+import lock from '../package-lock.json' with { type: 'json' };
+
+function node(args) {
+  const result = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });
+  assert.ifError(result.error);
+  return result;
+}
+
+test('reject an unsupported runtime before dispatching a migration check', () => {
+  assert.equal(metadata.engines.node, '>=24.4.0');
+  assert.deepEqual(lock.packages[''].engines, metadata.engines);
+  const check = ['src/manifest.mjs', 'check'];
+  // Change only the reported version in an isolated process, never the host runtime.
+  for (const version of ['23.11.0', '24.0.0', '24.1.0', '24.3.0']) {
+    const setup = "Object.defineProperty(process.versions, 'node', {value: '" + version + "'})";
+    const result = node(['--import', 'data:text/javascript,' + encodeURIComponent(setup), ...check]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Node\.js >=24\.4\.0 is required/);
+    assert.equal(result.stdout, '');
+  }
+  const supported = node(check);
+  assert.equal(supported.status, 0, supported.stderr);
+  assert.match(supported.stdout, /Validated migrations: [1-9]/);
+});
+
+test('worktrees with identical names have distinct stable projects and aliases reuse the same project', t => {
+  const temp = mkdtempDisposableSync(join(tmpdir(), 'local-project-'));
+  t.after(() => temp.remove());
+  const one = join(temp.path, 'one', 'repo');
+  const two = join(temp.path, 'two', 'repo');
+  const alias = join(temp.path, 'alias');
+  for (const path of [one, two]) mkdirSync(path, { recursive: true });
+  symlinkSync(one, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const project = developmentProject(one);
+  assert.match(project, /^catalog-dev-[a-f0-9]{16}$/);
+  assert.equal(developmentProject(alias), project);
+  assert.notEqual(developmentProject(two), project);
+  const info = node(['tools/local.mjs', 'project']);
+  assert.equal(info.status, 0, info.stderr);
+  assert.equal(info.stdout.trim(), developmentProject('.'));
+  assert.notEqual(node(['tools/local.mjs', 'project', 'catalog-dev']).status, 0);
+});

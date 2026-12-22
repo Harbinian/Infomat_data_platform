@@ -1,12 +1,15 @@
 // Inspect Git objects, never working-tree files. Keep diagnostics free of paths and contents.
+import '../src/runtime.mjs';
 import { spawnSync } from 'node:child_process';
 import { isUtf8 } from 'node:buffer';
+import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
 const limit = 1024 * 1024;
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const scope = process.argv[2] ?? '--staged';
 const pending = new Map();
+const templates = new Map();
 const stop = (reason, id) => {
   const where = oid.test(id) ? ' (object ' + id.slice(0, 12) + ')' : '';
   console.error('Public repository scan blocked: ' + reason + where);
@@ -26,7 +29,7 @@ const dirs = /^(?:\.git|\.ssh|\.aws|\.docker|\.gnupg|\.kube|\.?secrets?|\.?priva
 const names = /^(?:\.npmrc|\.netrc|\.pypirc|\.envrc|\.mysql_history|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|(?:credentials?|secrets?|grants|auth|password|key)(?:\..*)?|(?:backup|dump)(?:[-_.].*)?\.sql)$/i;
 const extensions = /\.(?:env|local(?:\..*)?|pem|key|p12|pfx|jks|der|kdbx|cnf|sqlite\w*|db(?:-wal|-shm)?|log|dump|bak|tmp|ndjson|jsonl|csv|tsv|zip|tar|gz|tgz|7z|rar|exe|dll|bin|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp)$/i;
 
-function inspectTree(tree) {
+function inspectTree(tree, strict = false) {
   const listing = tree
     ? git(['ls-tree', '--full-tree', '-r', '-z', tree])
     : git(['ls-files', '--stage', '--full-name', '-z', '--', ':/']);
@@ -45,8 +48,19 @@ function inspectTree(tree) {
     if (/[\\\x00-\x1f]/.test(path) || parts.some(p => dirs.test(p) || /[ .]$/.test(p)) ||
         parts.some((p, n) => /^\.env/i.test(p) && !(n === parts.length - 1 && p === '.env.example')) ||
         names.test(file) || extensions.test(file)) stop('restricted path', id);
+    if (file === '.env.example') templates.set(id, strict || templates.get(id) === true);
     const plain = !/\.(?:[cm]?[jt]sx?)$/i.test(file);
     pending.set(id, plain || pending.get(id) === true);
+  }
+}
+
+function inspectTemplate(text, id) {
+  const keys = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    if (/^[ \t]*$/.test(line) || /^[ \t]*#.*\p{Script=Han}.*$/u.test(line)) continue;
+    const key = /^([A-Z_][A-Z0-9_]*)=$/.exec(line)?.[1];
+    if (!key || keys.has(key)) stop('invalid environment template', id);
+    keys.add(key);
   }
 }
 
@@ -78,7 +92,9 @@ function inspectText(text, id, plain = true) {
     if (!/^'\$\(<\/run\/dev-auth\/(?:migrator|reader)\)'$/.test(value))
       stop('credential or connection string', id);
   }
-  for (const [, quote, literal, bare] of text.matchAll(assignment)) {
+  // An empty dotenv assignment must not consume the next line as its value.
+  const assignments = templates.has(id) ? text.replace(/^[A-Z_][A-Z0-9_]*=$/gm, '') : text;
+  for (const [, quote, literal, bare] of assignments.matchAll(assignment)) {
     if (!quote && ((!plain && !/^\d+$/.test(bare)) || bare.startsWith('$') || bare === '%s\\n')) continue;
     const value = (literal ?? bare).trim();
     if (value && !placeholder.test(value)) stop('literal credential', id);
@@ -86,12 +102,15 @@ function inspectText(text, id, plain = true) {
   checkAddress(text, id);
 }
 
-function inspectHistory() {
+function inspectHistory(tips = []) {
   if (git(['rev-parse', '--is-shallow-repository']).toString().trim() !== 'false')
     stop('full history required');
   const trees = new Set();
   // Commit traversal alone omits annotated tag messages and non-commit refs.
-  const refs = git(['for-each-ref', '--format=%(objecttype) %(objectname)']).toString().trim();
+  const format = '%(objecttype) %(objectname)';
+  let refs = git(['for-each-ref', '--format=' + format]).toString();
+  // A push can name an object that has no local branch or tag.
+  if (tips.length) refs += git(['cat-file', '--batch-check=' + format], tips.join('\n') + '\n').toString();
   const tags = new Set();
   for (const ref of refs.split('\n').filter(Boolean)) {
     let [kind, id] = ref.split(' ');
@@ -109,7 +128,7 @@ function inspectHistory() {
     if (kind === 'tree') trees.add(id);
     else if (kind !== 'commit' && kind !== 'tag') stop('unverifiable ref target');
   }
-  const log = git(['log', '--all', '--no-show-signature', '--format=%H%x00%T%x00%B%x00']);
+  const log = git(['log', '--all', '--no-show-signature', '--format=%H%x00%T%x00%B%x00', ...tips]);
   if (!isUtf8(log)) stop('invalid commit text');
   const fields = log.toString().split('\0');
   if (fields.pop().trim() || fields.length % 3 !== 0) stop('invalid Git history');
@@ -120,6 +139,27 @@ function inspectHistory() {
     trees.add(tree);
   }
   for (const tree of trees) inspectTree(tree);
+}
+
+function inspectPush() {
+  const tips = new Set();
+  const trees = new Set();
+  for (const line of readFileSync(0, 'utf8').split(/\r?\n/)) {
+    if (!line) continue;
+    const [source, local, target, remote, extra] = line.split(' ');
+    if (!source || !target || extra !== undefined || !oid.test(local) || !oid.test(remote) ||
+        local.length !== remote.length) stop('invalid push input');
+    if (/^0+$/.test(local)) continue;
+    tips.add(local);
+    // For new refs only the tip has a known boundary. Keep older demo templates compatible.
+    if (!/^0+$/.test(remote)) {
+      const range = git(['log', '--no-show-signature', '--format=%T', remote + '..' + local]);
+      for (const tree of range.toString().split('\n').filter(Boolean)) trees.add(tree);
+    }
+  }
+  for (const tip of tips) inspectTree(tip, true);
+  for (const tree of trees) inspectTree(tree, true);
+  inspectHistory([...tips]);
 }
 
 // Batch small objects to keep the hook responsive on Windows. Refuse oversized blobs first.
@@ -141,7 +181,9 @@ function inspectBlobs(ids) {
       offset += size;
       if (bytes[offset++] !== 10) stop('incomplete Git object');
       if (!isUtf8(data) || /[\x00-\x08\x0b\x0e-\x1f]/.test(data.toString())) stop('binary file', id);
-      inspectText(data.toString(), id, pending.get(id));
+      const text = data.toString();
+      if (templates.get(id)) inspectTemplate(text, id);
+      inspectText(text, id, pending.get(id));
     }
     batch.length = 0;
     total = 0;
@@ -158,8 +200,9 @@ function inspectBlobs(ids) {
   flush();
 }
 
-if (process.argv.length > 3 || !['--staged', '--history'].includes(scope)) stop('invalid arguments');
+if (process.argv.length > 3 || !['--staged', '--history', '--pre-push'].includes(scope)) stop('invalid arguments');
 if (scope === '--history') inspectHistory();
-else inspectTree();
+else if (scope === '--pre-push') inspectPush();
+else inspectTree(undefined, true);
 inspectBlobs([...pending.keys()]);
 console.log('Public repository scan passed ' + scope + ' (' + pending.size + ' distinct blobs)');

@@ -1,5 +1,6 @@
+import './runtime.mjs';
 import { fileURLToPath } from 'node:url';
-import { configuration, connect, queryCatalog } from './database.mjs';
+import { configuration, connect, queryCatalog, verifyReaderGrants } from './database.mjs';
 import { loadMigrations } from './manifest.mjs';
 import { migrate } from './engine.mjs';
 
@@ -16,23 +17,50 @@ async function main() {
   } finally {
     await db.end();
   }
-  if (result.current && ['up', 'verify'].includes(command)) {
-    const reader = await connect('reader', config);
-    try {
-      await queryCatalog(reader, config);
-      result.reader = 'ok';
-    } finally {
-      await reader.end();
-    }
-  }
-  console.log(JSON.stringify(result));
+  return reportResult(result, config);
 }
 
-try {
-  await main();
-} catch (error) {
-  // Never surface driver diagnostics, SQL text or connection options.
-  const reason = error.code || error.message;
-  console.error('Migration stopped:', /^[A-Z_0-9]{3,60}$/.test(reason) ? reason : 'CHECK_INPUTS');
-  process.exitCode = 1;
+export async function reportResult(result, config, open = connect, output = console) {
+  if (!result.current || !['up', 'verify'].includes(result.command)) {
+    output.log(JSON.stringify(result));
+    return 0;
+  }
+
+  // The migration has already finished. Never report a reader failure as a failed DDL step.
+  let reader;
+  let code = 'READER_CONNECT_FAILED';
+  try {
+    reader = await open('reader', config);
+    code = 'READER_GRANTS_UNVERIFIED';
+    await verifyReaderGrants(reader, config);
+    code = 'READER_QUERY_FAILED';
+    await queryCatalog(reader, config);
+    code = null;
+  } catch (error) {
+    if (['READER_PRIVILEGE_DRIFT', 'REGISTRATION_DRIFT'].includes(error?.message)) code = error.message;
+  } finally {
+    try { await reader?.end(); } catch { code ??= 'READER_CLOSE_FAILED'; }
+  }
+  if (code) {
+    const { command, previous, current, latest, changed } = result;
+    output.error(JSON.stringify({
+      command, previous, current, latest, changed, migration: changed ? 'completed' : 'unchanged',
+      stage: 'reader', reader: 'failed', code,
+      hint: '只读复核失败。请先运行 npm run status 核对当前版本，再排查只读连接、权限和登记数据。',
+    }));
+    return 1;
+  }
+  output.log(JSON.stringify({ ...result, reader: 'ok' }));
+  return 0;
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    // Never surface driver diagnostics, SQL text or connection options.
+    const reason = error.code || error.message;
+    console.error('Migration stopped:', /^[A-Z_0-9]{3,60}$/.test(reason) ? reason : 'CHECK_INPUTS');
+    process.exitCode = 1;
+  }
 }

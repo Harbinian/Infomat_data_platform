@@ -24,6 +24,27 @@ export async function connect(user, config) {
     charset: 'utf8mb4', supportBigNumbers: true, timezone: 'Z', flags: '-LOCAL_FILES' });
 }
 
+export async function verifyReaderGrants(db, config) {
+  const [[identity]] = await db.query(
+    'SELECT DATABASE() AS db, CURRENT_USER() AS principal, CURRENT_ROLE() AS active_roles');
+  if (config.app !== 'catalog_dev' || identity?.db !== config.app ||
+      identity.principal !== 'reader@localhost' || identity.active_roles !== 'NONE')
+    throw new Error('READER_PRIVILEGE_DRIFT');
+
+  // Plain SHOW GRANTS includes mandatory roles. Reject extra grants and an unescaped
+  // underscore, which would match more than the intended database on this server.
+  const [grants] = await db.query('SHOW GRANTS');
+  const expected = new Set([
+    'GRANT USAGE ON *.* TO `reader`@`localhost`',
+    'GRANT SELECT ON `catalog\\_dev`.* TO `reader`@`localhost`',
+  ]);
+  for (const row of grants) {
+    const values = Object.values(row);
+    if (values.length !== 1 || !expected.delete(values[0])) throw new Error('READER_PRIVILEGE_DRIFT');
+  }
+  if (expected.size) throw new Error('READER_PRIVILEGE_DRIFT');
+}
+
 export async function queryCatalog(db, config) {
   const [rows] = await db.query('SELECT portal_id, catalog_version FROM portal_catalog LIMIT 2');
   if (rows.length !== 1 || rows[0].portal_id !== config.portalId ||

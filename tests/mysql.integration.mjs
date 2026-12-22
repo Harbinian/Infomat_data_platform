@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { configuration, connect, queryCatalog } from '../src/database.mjs';
+import { configuration, connect, queryCatalog, verifyReaderGrants } from '../src/database.mjs';
 import { migrate } from '../src/engine.mjs';
 import { loadMigrations } from '../src/manifest.mjs';
 
@@ -20,11 +20,42 @@ test('migration lifecycle on a disposable MySQL server', async t => {
   // Fail before exercising destructive test cases if this is not a fresh project.
   assert.equal((await run('status')).current, 0);
   assert.deepEqual((await db.query('SHOW TABLES FROM catalog_history_dev'))[0], []);
+  if (process.env.MIGRATION_TEST_SCENARIO === 'rollback-interruption') {
+    // Leave the failed journal intact. The next project rebuilds the last good release from scratch.
+    return t.test('a partial rollback blocks retries even after the table is gone', async () => {
+      const probe = {
+        version: latest + 1, name: 'rollback_probe', checksum: 'e'.repeat(64),
+        up: 'CREATE TABLE rollback_probe (id INT NOT NULL) ENGINE=InnoDB;',
+        down: 'DROP TABLE rollback_probe;\n-- migrate:split\nINSERT INTO rollback_probe VALUES (1);',
+        schema: { tables: {
+          ...files.at(-1).schema.tables,
+          rollback_probe: 'CREATE TABLE `rollback_probe` (\n  `id` int NOT NULL\n)' +
+            ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci',
+        } },
+      };
+      const attempt = command => migrate(db, config, [...files, probe], command, probe.version);
+      assert.equal((await run('up')).current, latest);
+      assert.equal((await attempt('up')).current, probe.version);
+      await assert.rejects(attempt('down'), error => error.errno === 1146);
+      await assert.rejects(db.query('SELECT id FROM rollback_probe'), error => error.errno === 1146);
+      const interrupted = await events();
+      const last = interrupted.at(-1);
+      assert.equal(last.version, probe.version);
+      assert.equal(last.operation, 'down');
+      assert.equal(last.state, 'running');
+      assert.equal(last.finished_at, null);
+      for (const command of ['up', 'down', 'status', 'verify'])
+        await assert.rejects(attempt(command), /INCOMPLETE_MIGRATION/);
+      assert.deepEqual(await events(), interrupted);
+    });
+  }
   await assert.rejects(run('verify'), /MIGRATIONS_PENDING/);
   await assert.rejects(run('up', latest + 1), /INVALID_UP_TARGET/);
   await assert.rejects(migrate(db, { ...config, app: 'other' }, files, 'up'), /WRONG_TARGET/);
   await db.query('CREATE TABLE unmanaged (id INT PRIMARY KEY)');
   await assert.rejects(run('up'), /TABLE_SET_DRIFT/);
+  await db.query('ALTER TABLE unmanaged ENGINE=MyISAM');
+  await assert.rejects(run('up'), /UNSUPPORTED_ENGINE/);
   assert.deepEqual((await db.query('SHOW TABLES FROM catalog_history_dev'))[0], []);
   await db.query('DROP TABLE unmanaged');
 
@@ -49,6 +80,8 @@ test('migration lifecycle on a disposable MySQL server', async t => {
   await t.test('reader can read but cannot write, create or inspect the journal', async () => {
     const reader = await connect('reader', config);
     try {
+      await verifyReaderGrants(reader, config);
+      await assert.rejects(verifyReaderGrants(db, config), /READER_PRIVILEGE_DRIFT/);
       await queryCatalog(reader, config);
       await assert.rejects(migrate(reader, config, files, 'up'), /WRONG_TARGET/);
       await assert.rejects(reader.query('UPDATE portal_catalog SET portal_id=portal_id WHERE FALSE'), denied);
