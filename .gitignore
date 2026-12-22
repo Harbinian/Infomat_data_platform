@@ -1,5 +1,7 @@
 # Keep credentials and machine-specific configuration outside the repository.
-.env*
+.env
+.env.*
+.env[!.]*
 !.env.example
 *.env
 .envrc
@@ -29,6 +31,9 @@ grants.json
 auth.json
 
 # Local dependencies and runtime material.
+__pycache__/
+*.py[cod]
+.venv/
 node_modules/
 coverage/
 dist/
@@ -52,7 +57,19 @@ outputs/
 *.bak
 *.dump
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.db3
 *.sqlite*
+*.duckdb
+*.duckdb.wal
+*.mdb
+*.accdb
+*.mdf
+*.ndf
+*.ldf
+*.ibd
 *.ndjson
 *.jsonl
 *.sql.gz
@@ -60,5 +77,9 @@ outputs/
 *.tar
 *.tgz
 *.7z
+
+# Editor and OS files.
+.idea/
+.vscode/
 .DS_Store
 Thumbs.db
