@@ -4,6 +4,7 @@
 
 ## 验证结果
 
+- [ ] 已在提交改动后运行 `npm run sync:check`，确认工作区干净，当前分支已包含最新 `origin/main`。
 - [ ] 已检查待提交文件和历史，不含真实配置、数据、密钥或部署资料。
 - [ ] 已运行 `npm run check`、`npm test` 和 `npm run test:mysql`。
 - [ ] 已说明失败时如何恢复，以及如何确认恢复成功。
