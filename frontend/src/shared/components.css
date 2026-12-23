@@ -1,0 +1,98 @@
+@layer foundation {
+  .ui-shell {
+    min-height: 100vh;
+    background: var(--ui-bg);
+    color: var(--ui-text);
+    font: var(--ui-body)/1.55 var(--ui-font);
+  }
+  .ui-toolbar,
+  .ui-nav,
+  .ui-breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-3);
+  }
+  .ui-nav [aria-current='page'],
+  .ui-nav [aria-selected='true'] {
+    color: var(--ui-primary);
+    font-weight: 600;
+    background: var(--ui-accent);
+  }
+  .ui-breadcrumb {
+    font-size: var(--ui-sm);
+    color: var(--ui-muted);
+  }
+  .ui-panel,
+  .ui-dialog {
+    padding: var(--ui-space-4);
+    border: var(--ui-stroke);
+    border-radius: var(--ui-radius);
+    background: var(--ui-surface);
+    color: var(--ui-text);
+  }
+  .ui-dialog {
+    box-shadow: var(--ui-shadow);
+    max-width: 60vw;
+  }
+  .ui-list {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .ui-list :is(th, td) {
+    padding: var(--ui-space-2) var(--ui-space-3);
+    text-align: left;
+    border-bottom: var(--ui-stroke);
+  }
+  .ui-form {
+    display: grid;
+    gap: var(--ui-space-3);
+  }
+  .ui-form :is(input, select, textarea),
+  .ui-input {
+    padding: var(--ui-space-2);
+    border: var(--ui-stroke);
+    border-radius: var(--ui-radius-sm);
+    font: inherit;
+    background: var(--ui-surface);
+    color: var(--ui-text);
+  }
+  .ui-empty,
+  .ui-error {
+    padding: var(--ui-space-4);
+    color: var(--ui-muted);
+    background: var(--ui-surface);
+    border-radius: var(--ui-radius);
+  }
+  .ui-error {
+    color: var(--ui-danger);
+    border: 1px solid currentColor;
+  }
+  .ui-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ui-space-2);
+    border: var(--ui-stroke);
+    background: var(--ui-surface);
+    color: var(--ui-primary);
+    border-radius: var(--ui-radius-sm);
+    padding: var(--ui-space-2) var(--ui-space-3);
+    font: inherit;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .ui-button:hover {
+    background: var(--ui-accent);
+  }
+  .ui-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .ui-shell :focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: var(--ui-space-half);
+  }
+  .ui-shell [hidden] {
+    display: none;
+  }
+}

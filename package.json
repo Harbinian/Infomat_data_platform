@@ -1,0 +1,21 @@
+{
+  "name": "infomat-data-platform",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.4.0" },
+  "scripts": {
+    "preview": "node backend/server.mjs",
+    "hooks": "git config --local core.hooksPath .githooks",
+    "check": "node src/manifest.mjs check && node checks/scan.mjs --staged",
+    "test": "node --import ./src/runtime.mjs --test tests/*.test.mjs",
+    "project": "node tools/local.mjs project",
+    "dev": "node tools/local.mjs up",
+    "status": "node tools/local.mjs status",
+    "verify": "node tools/local.mjs verify",
+    "rollback": "node tools/local.mjs down",
+    "stop": "node tools/local.mjs stop",
+    "test:mysql": "node tools/local.mjs test"
+  },
+  "dependencies": { "mysql2": "3.22.5" }
+}
