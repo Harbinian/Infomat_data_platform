@@ -24,12 +24,12 @@ services:
       - db-private:/run/dev-private
       - dev-auth:/run/dev-auth
       - type: bind
-        source: ./dev/db.sh
+        source: ./db.sh
         target: /opt/dev-db.sh
         read_only: true
         bind: { create_host_path: false }
       - type: bind
-        source: ./dev/init-users.sh
+        source: ./init-users.sh
         target: /docker-entrypoint-initdb.d/10-users.sh
         read_only: true
         bind: { create_host_path: false }
@@ -56,8 +56,8 @@ services:
       db:
         condition: service_healthy
     environment:
-      APP_SCHEMA: ${APP_SCHEMA:-catalog_dev}
-      HISTORY_SCHEMA: ${HISTORY_SCHEMA:-catalog_history_dev}
+      APP_SCHEMA: ${APP_SCHEMA:?Use the project npm commands}
+      HISTORY_SCHEMA: ${HISTORY_SCHEMA:?Use the project npm commands}
       PORTAL_ID: ${PORTAL_ID:-demo-portal}
       CATALOG_VERSION: "${CATALOG_VERSION:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
       MYSQL_SOCKET: /run/mysqld/mysqld.sock
@@ -65,32 +65,32 @@ services:
       - db-socket:/run/mysqld:ro
       - dev-auth:/run/dev-auth:ro
       - type: bind
-        source: ./src
+        source: ../src
         target: /work/src
         read_only: true
         bind: { create_host_path: false }
       - type: bind
-        source: ./tests
+        source: ../tests
         target: /work/tests
         read_only: true
         bind: { create_host_path: false }
       - type: bind
-        source: ./migrations
+        source: ../migrations
         target: /work/migrations
         read_only: true
         bind: { create_host_path: false }
       - type: bind
-        source: ./node_modules
+        source: ../node_modules
         target: /work/node_modules
         read_only: true
         bind: { create_host_path: false }
       - type: bind
-        source: ./seeds
+        source: ../seeds
         target: /work/seeds
         read_only: true
         bind: { create_host_path: false }
       - type: bind
-        source: ./package.json
+        source: ../package.json
         target: /work/package.json
         read_only: true
         bind: { create_host_path: false }

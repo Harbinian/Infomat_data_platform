@@ -15,6 +15,7 @@ export function demoCatalog() {
   return createCatalog({
     version, datasets: rows, edges,
     authorize: () => ({ grants }),
+    allowRow: () => true,
     audit: (_ctx, event) => journal.append(event),
   });
 }

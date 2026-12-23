@@ -16,7 +16,7 @@ export function developmentProject(directory) {
 }
 
 function composeArgs(project) {
-  return ['compose', '-p', project, '--env-file', '.env.example', '-f', 'docker-compose.yml'];
+  return ['compose', '-p', project, '--env-file', '.env.example', '-f', 'dev/compose.catalog.yml'];
 }
 
 const env = {
@@ -44,17 +44,66 @@ export function runStack(compose, command, extraEnv = [], run = docker) {
   run([...compose, 'run', '--no-deps', '--rm', '-T', ...extraEnv, 'runner', ...command]);
 }
 
+// Check Compose's resolved names before starting a database or entering a cleanup block.
+function isolatedProject(project) {
+  const compose = composeArgs(project);
+  const config = JSON.parse(docker([...compose, 'config', '--format', 'json'], true));
+  verifyVolumes(config, project);
+  return compose;
+}
+
+export function verifyVolumes(config, project) {
+  const names = ['db-data', 'db-socket', 'db-private', 'dev-auth'];
+  if (!/^catalog-(?:dev-[0-9a-f]{16}|test-[0-9a-f-]{36})$/.test(project) ||
+      config.name !== project || Object.keys(config.volumes).length !== names.length ||
+      names.some(key => config.volumes[key]?.name !== project + '_' + key ||
+        config.volumes[key].external || config.volumes[key].driver_opts))
+    throw Error('Unexpected Compose project or volume mapping');
+}
+
 function runDisposableTest(scenario) {
   // Only a project allocated here can reach the volume cleanup path.
   const project = 'catalog-test-' + randomUUID();
-  const compose = composeArgs(project);
+  const compose = isolatedProject(project);
   const flags = ['-e', 'DISPOSABLE_PROJECT=' + project];
   if (scenario) flags.push('-e', 'MIGRATION_TEST_SCENARIO=' + scenario);
   try {
+    if (scenario === 'reader-drift') {
+      runStack(compose, ['src/cli.mjs', 'up']);
+      return checkReaderRecovery(compose);
+    }
     runStack(compose, ['--test', 'tests/mysql.integration.mjs'], flags);
   } finally {
     docker([...compose, 'down', '--volumes']);
   }
+}
+
+function checkReaderRecovery(compose) {
+  // Only the disposable db container can read its generated administrator credential.
+  const change = sql => docker([...compose, 'exec', '-T', 'db', 'bash', '-ec',
+    'set +x; mysql --defaults-file=<(printf "[client]\\n%s=%s\\n" password "$(</run/dev-private/root)") ' +
+    '--protocol=socket --socket=/run/mysqld/mysqld.sock --user=root --execute="$1"', 'bash', sql], true);
+  const verify = () => docker([...compose, 'run', '--no-deps', '--rm', '-T',
+    'runner', 'src/cli.mjs', 'verify'], true);
+  change("GRANT UPDATE ON catalog_dev.portal_catalog TO 'reader'@'localhost'");
+  try {
+    let detected = false;
+    try { verify(); } catch (error) {
+      detected = error.status === 1 && error.stderr.split(/\r?\n/).some(line => {
+        if (!line.startsWith('{')) return false;
+        const result = JSON.parse(line);
+        return result.stage === 'reader' && result.code === 'READER_PRIVILEGE_DRIFT' &&
+          result.migration === 'unchanged' && result.current === 1;
+      });
+    }
+    if (!detected) throw Error('Expected reader grant drift to be detected');
+  } finally {
+    change("REVOKE UPDATE ON catalog_dev.portal_catalog FROM 'reader'@'localhost'");
+  }
+  const result = JSON.parse(verify());
+  if (result.reader !== 'ok' || result.current !== 1 || result.changed !== false)
+    throw Error('Reader recovery verification failed');
+  console.log('Reader grant drift detected and recovery verified');
 }
 
 function main() {
@@ -65,10 +114,10 @@ function main() {
     throw Error('Expected up [version], down <current version>, status, verify, test, stop or project');
   const project = developmentProject(root);
   if (action === 'project') return console.log(project);
-  const compose = composeArgs(project);
   if (process.env.DOCKER_HOST || !/^(npipe|unix):\/\//.test(docker(
     ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], true)))
     throw Error('Use a local Docker context without a DOCKER_HOST override');
+  const compose = isolatedProject(project);
   if (action === 'stop') return docker([...compose, 'stop', 'db']);
   for (const key of ['APP_SCHEMA', 'HISTORY_SCHEMA', 'PORTAL_ID', 'CATALOG_VERSION']) {
     if (process.env[key] && process.env[key] !== env[key]) throw Error('Use the isolated demo values');
@@ -81,7 +130,8 @@ function main() {
   }
   if (action === 'test') {
     runDisposableTest('rollback-interruption');
-    return runDisposableTest();
+    runDisposableTest();
+    return runDisposableTest('reader-drift');
   }
   runStack(compose, ['src/cli.mjs', action, ...args]);
 }

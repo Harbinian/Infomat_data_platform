@@ -7,6 +7,7 @@ import { isIP } from 'node:net';
 
 const limit = 1024 * 1024;
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const bootstrap = 'a3dcc54182109ade52e6906f87703fcad92b79a5';
 const scope = process.argv[2] ?? '--staged';
 const pending = new Map();
 const templates = new Map();
@@ -29,7 +30,7 @@ const dirs = /^(?:\.git|\.ssh|\.aws|\.docker|\.gnupg|\.kube|\.?secrets?|\.?priva
 const names = /^(?:\.npmrc|\.netrc|\.pypirc|\.envrc|\.mysql_history|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|(?:credentials?|secrets?|grants|auth|password|key)(?:\..*)?|(?:backup|dump)(?:[-_.].*)?\.sql)$/i;
 const extensions = /\.(?:env|local(?:\..*)?|pem|key|p12|pfx|jks|der|kdbx|cnf|sqlite\w*|db(?:-wal|-shm)?|log|dump|bak|tmp|ndjson|jsonl|csv|tsv|zip|tar|gz|tgz|7z|rar|exe|dll|bin|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp)$/i;
 
-function inspectTree(tree, strict = false) {
+function inspectTree(tree, strict = true) {
   const listing = tree
     ? git(['ls-tree', '--full-tree', '-r', '-z', tree])
     : git(['ls-files', '--stage', '--full-name', '-z', '--', ':/']);
@@ -106,6 +107,9 @@ function inspectHistory(tips = []) {
   if (git(['rev-parse', '--is-shallow-repository']).toString().trim() !== 'false')
     stop('full history required');
   const trees = new Set();
+  // Detached worktree heads may not appear in for-each-ref.
+  let bootstrapIsTip = git(['worktree', 'list', '--porcelain', '-z']).toString().split('\0')
+    .includes('HEAD ' + bootstrap);
   // Commit traversal alone omits annotated tag messages and non-commit refs.
   const format = '%(objecttype) %(objectname)';
   let refs = git(['for-each-ref', '--format=' + format]).toString();
@@ -125,7 +129,8 @@ function inspectHistory(tips = []) {
       inspectText(text.slice(text.indexOf('\n\n') + 2), id);
       [, id, kind] = target;
     }
-    if (kind === 'tree') trees.add(id);
+    if (kind === 'commit' && id === bootstrap) bootstrapIsTip = true;
+    else if (kind === 'tree') trees.add(id);
     else if (kind !== 'commit' && kind !== 'tag') stop('unverifiable ref target');
   }
   const log = git(['log', '--all', '--no-show-signature', '--format=%H%x00%T%x00%B%x00', ...tips]);
@@ -136,14 +141,15 @@ function inspectHistory(tips = []) {
     const commit = fields[i].trim(), tree = fields[i + 1];
     if (!oid.test(commit) || !oid.test(tree)) stop('invalid commit or tree');
     inspectText(fields[i + 2], commit);
-    trees.add(tree);
+    // Only this immutable synthetic ancestor predates empty templates.
+    if (commit === bootstrap && !bootstrapIsTip) inspectTree(tree, false);
+    else trees.add(tree);
   }
   for (const tree of trees) inspectTree(tree);
 }
 
 function inspectPush() {
   const tips = new Set();
-  const trees = new Set();
   for (const line of readFileSync(0, 'utf8').split(/\r?\n/)) {
     if (!line) continue;
     const [source, local, target, remote, extra] = line.split(' ');
@@ -151,18 +157,7 @@ function inspectPush() {
         local.length !== remote.length) stop('invalid push input');
     if (/^0+$/.test(local)) continue;
     tips.add(local);
-    // A new ref may expose intermediate commits even when its tip is clean.
-    const fromStart = /^0+$/.test(remote);
-    const range = git(['log', '--no-show-signature', '--format=%H %T', fromStart ? local : remote + '..' + local]);
-    for (const pair of range.toString().split('\n').filter(Boolean)) {
-      const [commit, tree] = pair.split(' ');
-      if (!oid.test(commit) || !oid.test(tree)) stop('invalid push range');
-      // Only the original, immutable synthetic bootstrap commit predates empty templates.
-      if (commit !== 'a3dcc54182109ade52e6906f87703fcad92b79a5') trees.add(tree);
-    }
   }
-  for (const tip of tips) inspectTree(tip, true);
-  for (const tree of trees) inspectTree(tree, true);
   inspectHistory([...tips]);
 }
 
@@ -207,6 +202,6 @@ function inspectBlobs(ids) {
 if (process.argv.length > 3 || !['--staged', '--history', '--pre-push'].includes(scope)) stop('invalid arguments');
 if (scope === '--history') inspectHistory();
 else if (scope === '--pre-push') inspectPush();
-else inspectTree(undefined, true);
+else inspectTree();
 inspectBlobs([...pending.keys()]);
 console.log('Public repository scan passed ' + scope + ' (' + pending.size + ' distinct blobs)');

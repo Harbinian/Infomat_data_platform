@@ -4,9 +4,32 @@ import { mkdirSync, mkdtempDisposableSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { developmentProject, runStack } from '../tools/local.mjs';
+import { developmentProject, runStack, verifyVolumes } from '../tools/local.mjs';
 import metadata from '../package.json' with { type: 'json' };
 import lock from '../package-lock.json' with { type: 'json' };
+
+test('resolved volumes must belong to this checkout or the allocated test project', () => {
+  const developer = developmentProject('.');
+  const temporary = 'catalog-test-627fbb96-2173-42a3-b759-331f65ab33d3';
+  const config = name => ({
+    name, volumes: Object.fromEntries(['db-data', 'db-socket', 'db-private', 'dev-auth']
+      .map(key => [key, { name: name + '_' + key }])),
+  });
+  for (const project of [developer, temporary]) {
+    const resolved = config(project);
+    verifyVolumes(resolved, project);
+    assert.throws(() => verifyVolumes(config('catalog-dev'), project), /volume mapping/);
+    for (const key of Object.keys(resolved.volumes)) {
+      for (const change of [{ name: 'catalog-dev_' + key }, { external: true }, { driver_opts: {} }]) {
+        const altered = config(project);
+        Object.assign(altered.volumes[key], change);
+        assert.throws(() => verifyVolumes(altered, project), /volume mapping/);
+      }
+    }
+  }
+  assert.throws(() => verifyVolumes(config('catalog-dev'), 'catalog-dev'), /volume mapping/);
+  assert.throws(() => verifyVolumes(config(developer), temporary), /volume mapping/);
+});
 
 test('status works with an unhealthy reader without weakening startup or verify', () => {
   for (const [action, running, expected] of [

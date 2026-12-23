@@ -41,11 +41,8 @@ export function createReceiver({ source, limit = 50, scope = 'demo', capacity = 
         }
         check(page.next === after && page.more === (after < position), 'CURSOR');
       }
-      check(cut.digest === hash([...pipeline.replay(), ...events]), 'SOURCE_CONFLICT');
       check(hash(jsonCopy(await source.boundary())) === hash(cut), 'CROSS_VERSION');
-      const result = events.length
-        ? pipeline.commit({ batch: revision, events })
-        : { ...pipeline.state(), accepted: 0, duplicates: 0 };
+      const result = pipeline.commitSource({ batch: revision, events, digest: cut.digest });
       phase = 'succeeded';
       return result;
     } catch (error) {

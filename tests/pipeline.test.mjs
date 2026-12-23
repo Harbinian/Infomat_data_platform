@@ -60,7 +60,6 @@ test('a gap survives restart and can be filled once without consuming the reserv
   assert.throws(() => next.replay({ from: 2, to: 5 }), { code: 'REPLAY' });
   const before = next.state();
   assert.equal(next.commit(later).duplicates, 2);
-  assert.equal(next.commit({ ...later, batch: 'again' }).duplicates, 2);
   assert.throws(() => next.commit({ batch: 'later', events: [row(4)] }), { code: 'BATCH_CONFLICT' });
   assert.throws(() => next.commit({ batch: 'bad', events: [{ ...row(2), id: 'other' }] }), { code: 'CONFLICT' });
   assert.throws(() => next.commit({ batch: 'bad', events: [{ ...row(4), id: row(1).id }] }), { code: 'CONFLICT' });
@@ -68,8 +67,27 @@ test('a gap survives restart and can be filled once without consuming the reserv
   assert.deepEqual(before, next.state());
 });
 
-function sampleSource(events) {
-  const revision = 'sample-' + events.length;
+test('a duplicate-only batch binds its content once, including across restart', () => {
+  using tmp = scratch();
+  const options = { directory: tmp.path };
+  const pipeline = createPipeline(options);
+  const first = pipeline.commit({ batch: 'first', events: [row(1)] });
+  const retry = { batch: 'retry', events: [row(1)] };
+  const receipt = pipeline.commit(retry);
+  assert.equal(receipt.accepted, 0);
+  assert.equal(receipt.duplicates, 1);
+  assert.notEqual(receipt.revision, first.revision);
+  const restored = createPipeline({ ...options, expectedHead: receipt.revision });
+  for (const instance of [pipeline, restored]) {
+    assert.deepEqual(instance.commit(retry), receipt);
+    assert.throws(() => instance.commit({ batch: 'retry', events: [row(2)] }), { code: 'BATCH_CONFLICT' });
+    assert.throws(() => instance.commit({ batch: 'empty', events: [] }), { code: 'PACKET' });
+    assert.equal(instance.state().revision, receipt.revision);
+    assert.deepEqual(instance.replay(), [row(1)]);
+  }
+});
+
+function sampleSource(events, revision = 'sample-' + events.length) {
   return {
     boundary: () => manifest('sample', revision, events),
     changes({ after, limit }) {
@@ -79,6 +97,52 @@ function sampleSource(events) {
     },
   };
 }
+
+test('a source revision with no new events binds the entire prefix once, even on an empty source', async () => {
+  for (const events of [[], [row(1)]]) {
+    using tmp = scratch();
+    const options = { directory: tmp.path, scope: 'sample' };
+    const source = sampleSource(events, 'first');
+    const receiver = createReceiver({ ...options, source });
+    const first = await receiver.poll();
+    Object.assign(source, sampleSource(events, 'idle'));
+    const idle = await receiver.poll();
+    assert.equal(idle.accepted, 0);
+    assert.equal(idle.position, events.length);
+    assert.notEqual(idle.revision, first.revision);
+    const restored = createReceiver({ ...options, source, expectedHead: idle.revision });
+    assert.deepEqual(await restored.poll(), idle);
+    const extended = [...events, row(events.length + 1)];
+    Object.assign(source, sampleSource(extended, 'idle'));
+    for (const instance of [receiver, restored]) {
+      await assert.rejects(instance.poll(), { code: 'BATCH_CONFLICT' });
+      assert.equal(instance.status().revision, idle.revision);
+      assert.deepEqual(instance.replay(), events);
+    }
+    Object.assign(source, sampleSource(extended, 'new'));
+    const latest = await restored.poll();
+    assert.equal(latest.accepted, 1);
+    assert.equal((await restored.poll()).revision, latest.revision);
+    Object.assign(source, sampleSource(extended, 'idle'));
+    await assert.rejects(restored.poll(), { code: 'BATCH_CONFLICT' });
+    assert.equal(restored.status().revision, latest.revision);
+  }
+});
+
+test('legacy receipts bind the original prefix when a receiver resumes', async () => {
+  using tmp = scratch();
+  const options = { directory: tmp.path, scope: 'sample' };
+  const pipeline = createPipeline(options);
+  const first = pipeline.commit({ batch: 'first', events: [row(1)] });
+  const source = sampleSource([row(1)], 'first');
+  const receiver = createReceiver({ ...options, expectedHead: first.revision, source });
+  assert.equal((await receiver.poll()).revision, first.revision);
+  Object.assign(source, sampleSource([row(1), row(2)], 'second'));
+  const second = await receiver.poll();
+  Object.assign(source, sampleSource([row(1), row(2)], 'first'));
+  await assert.rejects(receiver.poll(), { code: 'BATCH_CONFLICT' });
+  assert.equal(receiver.status().revision, second.revision);
+});
 
 test('a failed page does not publish a partial receipt or advance the cursor', async () => {
   using tmp = scratch();

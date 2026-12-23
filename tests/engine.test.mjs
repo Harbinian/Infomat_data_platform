@@ -3,6 +3,22 @@ import { test } from 'node:test';
 import { migrate } from '../src/engine.mjs';
 import { loadMigrations } from '../src/manifest.mjs';
 
+test('reject sessions without autocommit before acquiring a lock or writing history', async () => {
+  const files = loadMigrations('migrations');
+  const config = { app: 'catalog_dev', history: 'catalog_history_dev' };
+  for (const command of ['up', 'down', 'status', 'verify']) {
+    const db = {
+      async query(sql) {
+        assert.match(sql, /@@session\.autocommit/i);
+        return [[{ db: config.app, principal: 'migrator@localhost', isolated: 1,
+          engine: '8.4.0', folded: 0, autocommit: 0 }]];
+      },
+      execute() { assert.fail('must stop before accessing either schema'); },
+    };
+    await assert.rejects(migrate(db, config, files, command), /AUTOCOMMIT_REQUIRED/);
+  }
+});
+
 test('reject unsupported snapshot engines before starting the first migration', async () => {
   const files = loadMigrations('migrations');
   const db = { query() { throw new Error('TARGET_CHECK'); } };

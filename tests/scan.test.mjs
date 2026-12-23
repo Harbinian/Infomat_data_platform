@@ -174,6 +174,18 @@ test('history includes annotated tag messages', t => {
   check('literal credential', '--history');
 });
 
+test('CI rejects a nonempty intermediate template even without local hooks', t => {
+  const { git, write, check } = fixture(t);
+  write('.env.example', 'DB_USER=\n');
+  git('commit', '-qm', 'empty template');
+  write('.env.example', 'DB_USER=' + marker);
+  git('commit', '-qm', 'nonempty field');
+  write('.env.example', 'DB_USER=\n');
+  git('commit', '-qm', 'clear field');
+  check(null, '--staged');
+  check('invalid environment template', '--history');
+});
+
 test('pre-push checks intermediate commits on both new and existing refs', t => {
   const { git, write, check, installPushHook } = fixture(t);
   const push = installPushHook();
@@ -181,6 +193,8 @@ test('pre-push checks intermediate commits on both new and existing refs', t => 
   git('commit', '-qm', 'empty template');
   check(null, '--history');
   push(null, 'main');
+  push(null, 'main:copy');
+  push(null, ':copy');
   git('checkout', '-qb', 'side');
   write('.env.example', 'DB_USER=' + marker);
   git('commit', '-qm', 'nonempty field');
@@ -192,8 +206,7 @@ test('pre-push checks intermediate commits on both new and existing refs', t => 
   git('commit', '-qm', 'clear field');
   push('invalid environment template', 'side:new-branch');
   push('invalid environment template', 'side:main');
-  push(null, 'main:copy');
-  push(null, ':copy');
+  push('invalid environment template', 'main:copy');
 });
 
 test('pre-push checks the complete reachable history before a local push', t => {

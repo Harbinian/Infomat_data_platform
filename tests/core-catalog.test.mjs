@@ -58,6 +58,19 @@ test('catalog rejects malformed snapshots and mismatched release pins', () => {
     { status: 409, code: 'VERSION_CHANGED' });
 });
 
+test('catalog requires an explicit row policy even with valid column grants', async () => {
+  const { options, ctx } = fixture();
+  delete options.allowRow;
+  assert.throws(() => createCatalog(options), TypeError);
+  assert.throws(() => createCatalog({ ...options, allowRow: true }), TypeError);
+  const service = createCatalog({ ...options, allowRow: async () => false });
+  const result = await service.query(ctx, { id: 'a' });
+  assert.equal(result.total, 0);
+  assert.deepEqual(result.rows, []);
+  const { checks } = await service.quality(ctx, { id: 'a' });
+  assert.deepEqual(checks.map(check => check.total), [0, 0]);
+});
+
 test('catalog snapshots are isolated and respect live grants', async () => {
   const { options, grants, ctx } = fixture();
   const service = createCatalog(options);

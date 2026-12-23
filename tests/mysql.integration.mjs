@@ -50,6 +50,18 @@ test('migration lifecycle on a disposable MySQL server', async t => {
     });
   }
   await assert.rejects(run('verify'), /MIGRATIONS_PENDING/);
+  await t.test('disabled autocommit refuses migration without leaving tables or history', async () => {
+    const other = await connect('migrator', config);
+    try {
+      await other.query('SET SESSION autocommit=0');
+      await assert.rejects(migrate(other, config, files, 'up'), /AUTOCOMMIT_REQUIRED/);
+    } finally {
+      await other.end();
+    }
+    for (const name of [config.app, config.history]) {
+      assert.deepEqual((await db.query('SHOW TABLES FROM ??', [name]))[0], []);
+    }
+  });
   await assert.rejects(run('up', latest + 1), /INVALID_UP_TARGET/);
   await assert.rejects(migrate(db, { ...config, app: 'other' }, files, 'up'), /WRONG_TARGET/);
   await db.query('CREATE TABLE unmanaged (id INT PRIMARY KEY)');

@@ -15,14 +15,26 @@ export function createPipeline({ scope = 'demo', directory, expectedHead, capaci
 
   const state = () => ({ position, pending: rows.size - position, revision: journal.head() });
 
-  function accept(packet, persist) {
-    shape(packet, ['batch', 'events']);
-    const { batch, events } = packet;
-    check(symbol(batch) && Array.isArray(events) && events.length > 0, 'PACKET');
+  function accept(packet, { persist = true, source = false } = {}) {
+    shape(packet, source ? ['batch', 'events', 'digest'] : ['batch', 'events']);
+    const { batch, events, digest } = packet;
+    check(symbol(batch) && Array.isArray(events) && (source || events.length > 0), 'PACKET');
+    if (source) {
+      check(rows.size === position && events.every((event, i) => event?.seq === position + i + 1), 'GAP');
+      check(digest === hash([...replay(), ...events]), 'SOURCE_CONFLICT');
+    }
     const signature = hash(events);
-    if (batches.has(batch)) {
-      check(signature === batches.get(batch), 'BATCH_CONFLICT');
+    const previousBatch = batches.get(batch);
+    if (previousBatch) {
+      // Older source receipts have no digest. Their position identifies the immutable prefix.
+      if (source) check(!events.length && previousBatch.position === position &&
+        (previousBatch.digest === undefined || previousBatch.digest === digest), 'BATCH_CONFLICT');
+      else check(signature === previousBatch.signature, 'BATCH_CONFLICT');
       return { ...state(), accepted: 0, duplicates: events.length };
+    }
+    function bind(end) {
+      if (persist) journal.append(packet);
+      batches.set(batch, { signature, position: end, digest });
     }
     const fresh = new Map();
     const newIds = new Set();
@@ -43,7 +55,10 @@ export function createPipeline({ scope = 'demo', directory, expectedHead, capaci
       newIds.add(event.id);
     }
     const duplicates = events.length - fresh.size;
-    if (!fresh.size) return { ...state(), accepted: 0, duplicates };
+    if (!fresh.size) {
+      bind(position);
+      return { ...state(), accepted: 0, duplicates };
+    }
     const find = (n) => fresh.get(n) ?? rows.get(n);
     // Always leave room for the first missing event.
     const queued = rows.size - position + fresh.size;
@@ -60,8 +75,7 @@ export function createPipeline({ scope = 'demo', directory, expectedHead, capaci
     }
 
     const candidate = rules ? stage(projections, applied, rules) : null;
-    if (persist) journal.append(packet);
-    batches.set(batch, signature);
+    bind(position + applied.length);
     for (const [seq, event] of fresh) {
       rows.set(seq, event);
       ids.add(event.id);
@@ -71,7 +85,7 @@ export function createPipeline({ scope = 'demo', directory, expectedHead, capaci
     return { ...state(), accepted: applied.length, duplicates };
   }
 
-  for (const packet of journal.read()) accept(packet, false);
+  for (const packet of journal.read()) accept(packet, { persist: false, source: Object.hasOwn(packet, 'digest') });
 
   function replay({ from = 1, to = position } = {}) {
     if (!position && from === 1 && to === 0) return [];
@@ -81,7 +95,8 @@ export function createPipeline({ scope = 'demo', directory, expectedHead, capaci
 
   return {
     state, replay,
-    commit: (packet) => accept(jsonCopy(packet), true),
+    commit: (packet) => accept(jsonCopy(packet)),
+    commitSource: (packet) => accept(jsonCopy(packet), { source: true }),
     rows: () => replay().map(({ data }) => data),
     snapshot() {
       check(projections, 'POLICY');

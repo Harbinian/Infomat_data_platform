@@ -35,13 +35,13 @@ function describe(version, datasets, grants) {
 }
 
 export function createCatalog({
-  version, expectedVersion, datasets, edges, authorize, audit, allowRow = () => true,
+  version, expectedVersion, datasets, edges, authorize, audit, allowRow,
 }) {
   matchVersion(version, expectedVersion);
   const index = indexDatasets(version, datasets);
   const graph = validateEdges(index, edges);
   if ([authorize, audit, allowRow].some(fn => typeof fn !== 'function'))
-    throw new TypeError('Authorization and audit callbacks are required');
+    throw new TypeError('authorize, audit and allowRow callbacks are required');
 
   async function scope(ctx, action, id) {
     try {

@@ -25,10 +25,13 @@ function requireState(value, reason) {
 
 async function checkTarget(db, config) {
   const [[target]] = await db.query(`SELECT DATABASE() AS db, CURRENT_USER() AS principal,
-    @@skip_networking AS isolated, @@version AS engine, @@lower_case_table_names AS folded`);
+    @@skip_networking AS isolated, @@version AS engine, @@lower_case_table_names AS folded,
+    @@session.autocommit AS autocommit`);
   requireState(config.app === 'catalog_dev' && config.history === 'catalog_history_dev' &&
     target.db === config.app && target.principal === 'migrator@localhost' &&
     target.isolated === 1 && target.engine.startsWith('8.4.') && target.folded === 0, 'WRONG_TARGET');
+  // DDL commits implicitly. The journal and registration writes must persist independently.
+  requireState(target.autocommit === 1, 'AUTOCOMMIT_REQUIRED');
   const [schemas] = await db.execute(`SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
     WHERE SCHEMA_NAME IN (?, ?) AND DEFAULT_CHARACTER_SET_NAME='utf8mb4'
     AND DEFAULT_COLLATION_NAME='utf8mb4_0900_ai_ci'`, [config.app, config.history]);
