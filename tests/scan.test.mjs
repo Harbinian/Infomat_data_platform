@@ -174,11 +174,9 @@ test('history includes annotated tag messages', t => {
   check('literal credential', '--history');
 });
 
-test('pre-push checks each outgoing tip and new commits, preserving older demo history', t => {
+test('pre-push checks intermediate commits on both new and existing refs', t => {
   const { git, write, check, installPushHook } = fixture(t);
   const push = installPushHook();
-  write('.env.example', 'APP_SCHEMA=catalog_dev\n');
-  git('commit', '-qm', 'old demo');
   write('.env.example', '# 演示库\nAPP_SCHEMA=\n');
   git('commit', '-qm', 'empty template');
   check(null, '--history');
@@ -192,6 +190,7 @@ test('pre-push checks each outgoing tip and new commits, preserving older demo h
   git('checkout', '-q', 'side');
   write('.env.example', 'DB_USER=\n');
   git('commit', '-qm', 'clear field');
+  push('invalid environment template', 'side:new-branch');
   push('invalid environment template', 'side:main');
   push(null, 'main:copy');
   push(null, ':copy');

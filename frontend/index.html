@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数据目录 · 数据中台</title>
+  <link rel="stylesheet" href="/src/shared/tokens.css">
+  <link rel="stylesheet" href="/src/shared/components.css">
+  <link rel="stylesheet" href="/src/catalog.css">
+  <script type="module" src="/src/app.js"></script>
+</head>
+<body class="ui-shell">
+  <header>
+    <div class="wrap ui-toolbar">
+      <span class="mark" aria-hidden="true"></span>
+      <strong>数据中台</strong>
+      <span class="meta">0.0.1</span>
+      <span class="mode">合成数据 · 只读</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <aside class="ui-panel">
+      <div class="ui-toolbar">
+        <h1>数据目录</h1>
+        <button id="refresh" class="ui-button" type="button">刷新</button>
+      </div>
+      <input class="ui-input" id="search" type="search" aria-label="搜索数据集和字段" placeholder="搜索数据集和字段" disabled>
+      <div class="ui-toolbar meta"><span id="count" role="status"></span><span id="version"></span></div>
+      <nav id="items" aria-label="数据集"></nav>
+    </aside>
+    <article class="ui-panel" aria-label="数据集详情">
+      <div id="overview" hidden>
+        <span id="dataset-id" class="meta"></span>
+        <h2 id="title"></h2>
+        <p id="description"></p>
+        <nav id="views" class="ui-nav" aria-label="数据集视图">
+          <button type="button" data-view="fields">字段定义</button>
+          <button type="button" data-view="lineage">数据血缘</button>
+          <button type="button" data-view="quality">质量检查</button>
+          <button type="button" data-view="query">自助取数</button>
+        </nav>
+      </div>
+      <form class="ui-form" id="query" hidden>
+        <fieldset>
+          <legend>返回字段</legend>
+          <div id="columns" class="ui-toolbar"></div>
+        </fieldset>
+        <div class="ui-toolbar">
+          <input class="ui-input" name="q" type="search" maxlength="256" aria-label="筛选记录" placeholder="筛选记录">
+          <button type="submit" class="ui-button primary">查询</button>
+        </div>
+      </form>
+      <section id="result" aria-label="查看结果" aria-live="polite"></section>
+    </article>
+  </main>
+  <noscript>请启用 JavaScript 查看数据目录。</noscript>
+</body>
+</html>

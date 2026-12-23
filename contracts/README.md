@@ -1,6 +1,6 @@
 # 前后端接口契约
 
-本目录存放前后端共同评审的 HTTP 接口定义。采用 OpenAPI 3.1，文件使用 UTF-8 编码的 YAML，按 `<module>.openapi.yaml` 命名。模块名用小写英文和连字符。示例文件名为 `catalog.openapi.yaml`。
+本目录存放前后端共同评审的 HTTP 接口定义。采用 OpenAPI 3.1，文件使用 UTF-8 编码的 YAML，按 `<module>.openapi.yaml` 命名。模块名用小写英文和连字符。见[数据目录接口 0.0.1](catalog.openapi.yaml)。
 
 ## 每份契约写什么
 
@@ -20,7 +20,7 @@
 openapi: 3.1.0
 info:
   title: 合成示例查询
-  version: "0.1.0"
+  version: "0.0.1"
 paths:
   /examples/{id}:
     get:

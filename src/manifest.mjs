@@ -1,8 +1,9 @@
 import './runtime.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const parts = ['up.sql', 'down.sql', 'schema.json'];
 const filename = /^V([0-9]{4})__([a-z][a-z0-9]*(?:_[a-z0-9]+)*)\.(up\.sql|down\.sql|schema\.json)$/;
@@ -65,6 +66,15 @@ export function loadMigrations(dir) {
   return readManifest(dir).migrations;
 }
 
+// This distribution has one approved schema. A later allocation must be
+// reconciled with the full release sequence before it can run here.
+export function developmentRelease(migrations) {
+  if (migrations.length !== 1 || migrations[0].version !== 1 ||
+      migrations[0].checksum !== 'b76e75630d76fe5194ae90144b633fac51f1cbbed560fa904a33026d7cb2117a')
+    throw new Error('UNAPPROVED_MIGRATION_SEQUENCE');
+  return migrations;
+}
+
 function git(...args) {
   try {
     return execFileSync('git', ['--no-replace-objects', ...args], {
@@ -103,6 +113,8 @@ if (import.meta.main) {
     if (command !== 'check' || extra.length) throw new Error('Usage: node src/manifest.mjs check [git-base-sha]');
     const { files, migrations } = readManifest('migrations');
     if (base !== undefined) checkBaseline(base, files);
+    if (realpathSync('.') === realpathSync(fileURLToPath(new URL('../', import.meta.url))))
+      developmentRelease(migrations);
     console.log('Validated migrations: ' + migrations.length);
   } catch (error) {
     console.error(error.code ? 'Cannot read migration inputs' : error.message);

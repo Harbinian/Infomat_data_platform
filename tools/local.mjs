@@ -35,9 +35,13 @@ function docker(argv, capture = false) {
   })?.trim();
 }
 
-function runStack(compose, command, extraEnv = []) {
-  docker([...compose, 'up', '--no-build', '--wait', '--wait-timeout', '100', 'db']);
-  docker([...compose, 'run', '--no-deps', '--rm', '-T', ...extraEnv, 'runner', ...command]);
+export function runStack(compose, command, extraEnv = [], run = docker) {
+  // A failed reader makes the combined healthcheck fail. Diagnose the existing
+  // database via the migrator without re-creating it or waiting on that reader.
+  const status = command[0] === 'src/cli.mjs' && command[1] === 'status';
+  if (!status || !run([...compose, 'ps', '--status', 'running', '-q', 'db'], true))
+    run([...compose, 'up', '--no-build', '--wait', '--wait-timeout', '100', 'db']);
+  run([...compose, 'run', '--no-deps', '--rm', '-T', ...extraEnv, 'runner', ...command]);
 }
 
 function runDisposableTest(scenario) {

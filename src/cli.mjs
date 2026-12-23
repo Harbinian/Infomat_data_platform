@@ -1,7 +1,7 @@
 import './runtime.mjs';
 import { fileURLToPath } from 'node:url';
 import { configuration, connect, queryCatalog, verifyReaderGrants } from './database.mjs';
-import { loadMigrations } from './manifest.mjs';
+import { developmentRelease, loadMigrations } from './manifest.mjs';
 import { migrate } from './engine.mjs';
 
 async function main() {
@@ -9,7 +9,7 @@ async function main() {
   if (rest.length || version !== undefined && (!['up', 'down'].includes(command) || !/^[1-9]\d{0,3}$/.test(version)))
     throw new Error('INVALID_ARGUMENTS');
   const config = configuration();
-  const migrations = loadMigrations(fileURLToPath(new URL('../migrations', import.meta.url)));
+  const migrations = developmentRelease(loadMigrations(fileURLToPath(new URL('../migrations', import.meta.url))));
   const db = await connect('migrator', config);
   let result;
   try {

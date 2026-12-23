@@ -151,10 +151,14 @@ function inspectPush() {
         local.length !== remote.length) stop('invalid push input');
     if (/^0+$/.test(local)) continue;
     tips.add(local);
-    // For new refs only the tip has a known boundary. Keep older demo templates compatible.
-    if (!/^0+$/.test(remote)) {
-      const range = git(['log', '--no-show-signature', '--format=%T', remote + '..' + local]);
-      for (const tree of range.toString().split('\n').filter(Boolean)) trees.add(tree);
+    // A new ref may expose intermediate commits even when its tip is clean.
+    const fromStart = /^0+$/.test(remote);
+    const range = git(['log', '--no-show-signature', '--format=%H %T', fromStart ? local : remote + '..' + local]);
+    for (const pair of range.toString().split('\n').filter(Boolean)) {
+      const [commit, tree] = pair.split(' ');
+      if (!oid.test(commit) || !oid.test(tree)) stop('invalid push range');
+      // Only the original, immutable synthetic bootstrap commit predates empty templates.
+      if (commit !== 'a3dcc54182109ade52e6906f87703fcad92b79a5') trees.add(tree);
     }
   }
   for (const tip of tips) inspectTree(tip, true);

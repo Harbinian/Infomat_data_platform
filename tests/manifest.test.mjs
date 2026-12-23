@@ -8,7 +8,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { loadMigrations } from '../src/manifest.mjs';
+import { developmentRelease, loadMigrations } from '../src/manifest.mjs';
+
+test('the development adapter cannot take an unallocated migration or altered baseline', () => {
+  const approved = developmentRelease(loadMigrations('migrations'));
+  assert.equal(approved.length, 1);
+  assert.throws(() => developmentRelease([...approved, { version: 2 }]), /UNAPPROVED/);
+  assert.throws(() => developmentRelease([{ ...approved[0], checksum: '0'.repeat(64) }]), /UNAPPROVED/);
+});
 
 const cli = fileURLToPath(new URL('../src/manifest.mjs', import.meta.url));
 const first = 'V0001__example';

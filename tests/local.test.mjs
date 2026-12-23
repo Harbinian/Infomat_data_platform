@@ -4,9 +4,25 @@ import { mkdirSync, mkdtempDisposableSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { developmentProject } from '../tools/local.mjs';
+import { developmentProject, runStack } from '../tools/local.mjs';
 import metadata from '../package.json' with { type: 'json' };
 import lock from '../package-lock.json' with { type: 'json' };
+
+test('status works with an unhealthy reader without weakening startup or verify', () => {
+  for (const [action, running, expected] of [
+    ['status', 'existing', ['ps', 'run']], ['status', '', ['ps', 'up', 'run']],
+    ['up', 'existing', ['up', 'run']], ['verify', 'existing', ['up', 'run']],
+  ]) {
+    const calls = [];
+    runStack(['compose'], ['src/cli.mjs', action], [], args => {
+      calls.push(args[1]);
+      if (args[1] === 'ps') return running;
+      if (args[1] === 'run') assert.ok(args.includes('--no-deps'));
+      if (args[1] === 'up') assert.ok(args.includes('--wait'));
+    });
+    assert.deepEqual(calls, expected);
+  }
+});
 
 function node(args) {
   const result = spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true });

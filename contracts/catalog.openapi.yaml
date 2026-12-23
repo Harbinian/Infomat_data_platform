@@ -1,0 +1,279 @@
+openapi: 3.1.0
+info:
+  title: 数据目录与只读查询
+  version: "0.0.1"
+  description: |
+    仅用于本机回环演示，使用合成数据和模拟授权，无需真实账号。
+    四个操作均为只读，不接受请求体。查询参数只能使用列出的名称，每个名称只允许出现一次。
+    服务端按本次授权限制可见数据并检查审计结果。响应中不附带审计记录。
+    前端切换目录或收到权限、版本变化时，应清除旧结果并重新加载目录。
+    本版面向目录浏览和取数页面，接口版本与数据版本分别管理。
+security: []
+paths:
+  /api/catalog:
+    get:
+      operationId: getCatalog
+      summary: 查看当前可见的数据集及字段
+      description: 不接受查询参数。没有任何可见数据集时返回 403。
+      responses:
+        "200":
+          description: 目录快照及数据版本
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Catalog' }
+              example:
+                version: demo-v1
+                items:
+                  - id: samples
+                    label: 原始样本
+                    description: 合成测量记录
+                    fields: [{ name: sample, label: 样本编号 }, { name: value, label: 测量值 }]
+                  - id: valid
+                    label: 有效样本
+                    description: 测量值完整的样本
+                    fields: [{ name: sample, label: 样本编号 }, { name: value, label: 测量值 }]
+        "400": { $ref: '#/components/responses/Invalid' }
+        "403": { $ref: '#/components/responses/Denied' }
+        "500": { $ref: '#/components/responses/Internal' }
+        "503": { $ref: '#/components/responses/Unavailable' }
+  /api/lineage:
+    get:
+      operationId: getLineage
+      summary: 分别追溯数据集的上下游关系
+      description: 仅返回沿可见路径到达的边，隐藏节点不能连通两条路径。
+      parameters:
+        - $ref: '#/components/parameters/DatasetId'
+      responses:
+        "200":
+          description: 无可见关系时 edges 为空数组
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [edges]
+                properties:
+                  edges:
+                    type: array
+                    description: 已去重的有向关系
+                    uniqueItems: true
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [from, to]
+                      properties:
+                        from: { $ref: '#/components/schemas/Identifier', description: 上游数据集标识 }
+                        to: { $ref: '#/components/schemas/Identifier', description: 下游数据集标识 }
+              example: { edges: [{ from: samples, to: valid }] }
+        "400": { $ref: '#/components/responses/Invalid' }
+        "403": { $ref: '#/components/responses/Denied' }
+        "500": { $ref: '#/components/responses/Internal' }
+        "503": { $ref: '#/components/responses/Unavailable' }
+  /api/quality:
+    get:
+      operationId: getQuality
+      summary: 统计可见必填字段的缺失记录
+      description: 仅统计可见行。缺值、null、空串和纯空白字符串计为缺失，数字零和布尔假值有效。
+      parameters:
+        - $ref: '#/components/parameters/DatasetId'
+      responses:
+        "200":
+          description: 无可见必填字段时 checks 为空数组。无可见记录时计数均为零。
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [checks]
+                properties:
+                  checks:
+                    type: array
+                    description: 各必填字段的检查结果
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [name, failed, total]
+                      properties:
+                        name: { $ref: '#/components/schemas/Identifier', description: 被检查字段标识 }
+                        failed: { type: integer, minimum: 0, description: 缺失记录数，不超过检查总数 }
+                        total: { type: integer, minimum: 0, description: 检查总数 }
+              example: { checks: [{ name: value, failed: 1, total: 2 }] }
+        "400": { $ref: '#/components/responses/Invalid' }
+        "403": { $ref: '#/components/responses/Denied' }
+        "500": { $ref: '#/components/responses/Internal' }
+        "503": { $ref: '#/components/responses/Unavailable' }
+  /api/query:
+    get:
+      operationId: queryDataset
+      summary: 按可见字段筛选并分页取数
+      description: |
+        先限定可见行和所选列，再按快照顺序筛选和分页。
+        页码和每页条数均使用无前导零的十进制正整数，起始偏移量不得超过 9007199254740991。
+      parameters:
+        - $ref: '#/components/parameters/DatasetId'
+        - name: columns
+          in: query
+          description: 按返回顺序用英文逗号分隔列名，省略时取全部可见字段
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items: { $ref: '#/components/schemas/Identifier' }
+          example: [sample, value]
+        - name: q
+          in: query
+          description: 去除首尾空白后在任一选中列中匹配子串，忽略大小写。最多 256 个 UTF-16 代码单元。
+          schema: { type: string, default: '', maxLength: 256, pattern: '^[^\x00-\x1f\x7f]*$' }
+          example: S00
+        - name: page
+          in: query
+          description: 页码，从 1 开始
+          schema: { $ref: '#/components/schemas/Page', default: 1 }
+        - name: size
+          in: query
+          description: 每页最多返回的行数
+          schema: { $ref: '#/components/schemas/Size', default: 20 }
+        - name: version
+          in: query
+          description: 期望的数据版本。建议各页使用目录返回的同一版本，省略时读取当前快照。
+          schema: { type: string }
+          example: demo-v1
+      responses:
+        "200":
+          description: 无匹配项或超出末页时 rows 为空数组，total 仍表示全部匹配数。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+              example:
+                columns: [sample, value]
+                rows: [{ sample: S001, value: null }, { sample: S002, value: 17 }]
+                total: 2
+                page: 1
+                size: 20
+        "400": { $ref: '#/components/responses/Invalid' }
+        "403": { $ref: '#/components/responses/Denied' }
+        "409":
+          description: VERSION_CHANGED 表示给定版本与当前快照不同，请刷新目录后重新查询。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: { code: VERSION_CHANGED, message: 数据版本已变化，请刷新目录。 } }
+        "500": { $ref: '#/components/responses/Internal' }
+        "503": { $ref: '#/components/responses/Unavailable' }
+components:
+  parameters:
+    DatasetId:
+      name: id
+      in: query
+      description: 可见数据集标识
+      required: true
+      schema: { $ref: '#/components/schemas/Identifier' }
+      example: samples
+  schemas:
+    Identifier:
+      type: string
+      description: 标识符，区分大小写，排除原型相关保留字
+      pattern: '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$'
+      not: { enum: [__proto__, constructor, prototype] }
+    Catalog:
+      type: object
+      additionalProperties: false
+      required: [version, items]
+      properties:
+        version: { type: string, pattern: '\S', description: 当前数据快照版本 }
+        items:
+          type: array
+          minItems: 1
+          description: 可见数据集
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label, description, fields]
+            properties:
+              id: { $ref: '#/components/schemas/Identifier', description: 数据集标识 }
+              label: { type: string, pattern: '\S', description: 数据集名称 }
+              description: { type: string, description: 数据集说明，允许空串 }
+              fields:
+                type: array
+                minItems: 1
+                description: 可见字段清单
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [name, label]
+                  properties:
+                    name: { $ref: '#/components/schemas/Identifier', description: 字段标识 }
+                    label: { type: string, pattern: '\S', description: 字段显示名称 }
+    Page: { type: integer, minimum: 1, maximum: 9007199254740991, description: 当前页码 }
+    Size: { type: integer, minimum: 1, maximum: 100, description: 每页条数上限 }
+    QueryResult:
+      type: object
+      additionalProperties: false
+      required: [columns, rows, total, page, size]
+      properties:
+        columns:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: 按顺序返回的字段标识
+          items: { $ref: '#/components/schemas/Identifier' }
+        rows:
+          type: array
+          maxItems: 100
+          description: 当前页记录。每行仅包含 columns 中的键，缺失值用 null 表示。
+          items:
+            type: object
+            propertyNames: { $ref: '#/components/schemas/Identifier' }
+            additionalProperties:
+              type: [string, number, boolean, "null"]
+              description: 合成字段值，数值为有限数，整数在安全整数范围内
+        total: { type: integer, minimum: 0, description: 所有匹配的可见记录数 }
+        page: { $ref: '#/components/schemas/Page' }
+        size: { $ref: '#/components/schemas/Size' }
+    Error:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          description: 调用失败信息
+          required: [code, message]
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              description: 机器可读错误码
+              enum: [INVALID_REQUEST, FORBIDDEN, VERSION_CHANGED, AUDIT_UNAVAILABLE, AUTH_UNAVAILABLE, INTERNAL]
+            message: { type: string, description: 面向用户的提示 }
+  responses:
+    Invalid:
+      description: INVALID_REQUEST 表示参数缺失、重复、未知或格式错误，请核对请求。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: INVALID_REQUEST, message: 请核对查询条件、列名和分页范围。 } }
+    Denied:
+      description: FORBIDDEN 表示无有效授权或请求了不可见的数据集、字段。停止展示旧结果。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: FORBIDDEN, message: 无权读取所请求的数据。 } }
+    Unavailable:
+      description: AUDIT_UNAVAILABLE 或 AUTH_UNAVAILABLE 表示审计或授权暂不可用，等待恢复后重试。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            audit:
+              value: { error: { code: AUDIT_UNAVAILABLE, message: 审计服务不可用，暂停读取。 } }
+            authorization:
+              value: { error: { code: AUTH_UNAVAILABLE, message: 授权服务不可用，暂停读取。 } }
+    Internal:
+      description: INTERNAL 表示服务内部错误，稍后重试。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: INTERNAL, message: 读取失败。 } }
